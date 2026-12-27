@@ -1,0 +1,846 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>電池模組編號快速定位器（1–108）</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Noto+Sans+TC:wght@400;500;700;800&display=swap');
+
+    :root {
+      --bg-main: #090f18;
+      --bg-panel: #111b2b;
+      --bg-card: #172438;
+      --border: #2a3e5c;
+      --text-main: #f1f5f9;
+      --text-muted: #94a3b8;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      font-family: 'Noto Sans TC', 'Inter', system-ui, sans-serif;
+      background: var(--bg-main);
+      color: var(--text-main);
+      overflow-x: hidden;
+    }
+
+    /* 亮燈模式動畫 */
+    @keyframes pulseGlow {
+      0%, 100% { filter: drop-shadow(0 0 6px rgba(250, 204, 21, 0.95)); }
+      50% { filter: drop-shadow(0 0 16px rgba(250, 204, 21, 1)); }
+    }
+
+    @keyframes pulseAlert {
+      0%, 100% { filter: drop-shadow(0 0 6px rgba(244, 63, 94, 0.95)); }
+      50% { filter: drop-shadow(0 0 16px rgba(244, 63, 94, 1)); }
+    }
+
+    @keyframes ringPing {
+      0% { r: 16; opacity: 0.95; }
+      100% { r: 30; opacity: 0; }
+    }
+
+    .cell-group {
+      cursor: pointer;
+      transition: opacity 0.2s ease;
+    }
+
+    .cell-group.dimmed {
+      opacity: 0.2;
+    }
+
+    .cell-group.lit-glow .cell-rect {
+      fill: #facc15;
+      stroke: #ffffff;
+      stroke-width: 2.4;
+      animation: pulseGlow 1.3s infinite ease-in-out;
+    }
+    .cell-group.lit-glow .cell-text {
+      fill: #0f172a;
+      font-weight: 800;
+    }
+
+    .cell-group.lit-alert .cell-rect {
+      fill: #fb7185;
+      stroke: #ffe4e6;
+      stroke-width: 2.4;
+      animation: pulseAlert 1.2s infinite ease-in-out;
+    }
+    .cell-group.lit-alert .cell-text {
+      fill: #1f0710;
+      font-weight: 800;
+    }
+
+    .cell-group.lit-ring .cell-rect {
+      fill: #38bdf8;
+      stroke: #e0f2fe;
+      stroke-width: 2.4;
+    }
+    .cell-group.lit-ring .cell-text {
+      fill: #041524;
+      font-weight: 800;
+    }
+
+    .locator-ring {
+      fill: none;
+      stroke: #facc15;
+      stroke-width: 2.5;
+      animation: ringPing 1.4s infinite ease-out;
+      pointer-events: none;
+    }
+
+    .cell-group.checked .cell-rect {
+      stroke: #34d399;
+      stroke-width: 2;
+      stroke-dasharray: 3 2;
+    }
+
+    .canvas-stage {
+      touch-action: none;
+      user-select: none;
+    }
+
+    /* 自訂捲軸 */
+    ::-webkit-scrollbar { width: 8px; height: 8px; }
+    ::-webkit-scrollbar-track { background: #0d1522; }
+    ::-webkit-scrollbar-thumb { background: #2c4160; border-radius: 9999px; }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+  <!-- 頂部搜尋與亮燈控制列 -->
+  <header class="sticky top-0 z-30 bg-[#111b2b]/95 backdrop-blur border-b border-[#2a3e5c] px-3 py-2.5 lg:px-5">
+    <div class="max-w-[1600px] mx-auto flex flex-col gap-2.5">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="flex items-center gap-2.5">
+          <span class="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-400/20 border border-emerald-400/50 text-emerald-300 font-extrabold text-sm">BMS</span>
+          <div>
+            <h1 class="text-base sm:text-lg font-bold tracking-wide text-white leading-tight">電池模組編號快速定位器（1–108）</h1>
+            <p class="text-[11px] text-slate-400">M982 分布圖對齊｜支援單號、多號、範圍（如 1-8, 34, 68-76）與即時亮燈</p>
+          </div>
+        </div>
+        <div class="flex flex-wrap items-center gap-1.5 text-xs">
+          <span id="statusBadge" class="px-2.5 py-1 rounded-lg bg-amber-400/15 text-amber-300 border border-amber-400/40 font-semibold">已亮燈：0 顆</span>
+          <button id="btnExtreme" class="px-3 py-1.5 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 text-rose-200 border border-rose-400/50 font-semibold transition">
+            一鍵亮燈：最低壓 1 / 最高壓 34
+          </button>
+          <button id="btnClear" class="px-3 py-1.5 rounded-xl bg-slate-700/70 hover:bg-slate-600 text-white border border-slate-500/50 font-semibold transition">
+            全部清除
+          </button>
+        </div>
+      </div>
+
+      <!-- 搜尋輸入與模式切換列 -->
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-2 items-center">
+        <div class="lg:col-span-5 flex gap-2">
+          <input
+            id="queryInput"
+            type="text"
+            value="1, 34"
+            placeholder="輸入號碼或範圍，例如：1-8, 34, 68-76、101 108"
+            class="w-full rounded-xl bg-[#090f18] border border-[#324a6e] focus:border-amber-400 focus:outline-none px-3.5 py-2 text-sm text-white placeholder:text-slate-500"
+          />
+          <button id="btnApply" class="shrink-0 px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-sm transition">
+            定位亮燈
+          </button>
+        </div>
+
+        <div class="lg:col-span-7 flex flex-wrap items-center gap-1.5 text-xs">
+          <label class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-[#172438] border border-[#2a3e5c] cursor-pointer">
+            <input id="dimOthersToggle" type="checkbox" class="accent-amber-400 rounded" />
+            <span>僅凸顯符合項目</span>
+          </label>
+
+          <div class="inline-flex rounded-xl bg-[#172438] border border-[#2a3e5c] p-0.5" role="group" aria-label="亮燈模式">
+            <button data-mode="glow" class="mode-btn px-2.5 py-1 rounded-lg bg-amber-400 text-slate-950 font-bold">發光高亮</button>
+            <button data-mode="alert" class="mode-btn px-2.5 py-1 rounded-lg text-slate-300 hover:text-white">紅框警示</button>
+            <button data-mode="ring" class="mode-btn px-2.5 py-1 rounded-lg text-slate-300 hover:text-white">定位光圈</button>
+          </div>
+
+          <button data-preset="1-8" class="preset-btn px-2.5 py-1.5 rounded-xl bg-[#172438] hover:bg-[#223552] border border-[#2a3e5c] text-sky-300">大電(+)側 1-8</button>
+          <button data-preset="68-76" class="preset-btn px-2.5 py-1.5 rounded-xl bg-[#172438] hover:bg-[#223552] border border-[#2a3e5c] text-sky-300">中上 68-76</button>
+          <button data-preset="101-108" class="preset-btn px-2.5 py-1.5 rounded-xl bg-[#172438] hover:bg-[#223552] border border-[#2a3e5c] text-sky-300">前段 101-108</button>
+          <button data-preset="47-62" class="preset-btn px-2.5 py-1.5 rounded-xl bg-[#172438] hover:bg-[#223552] border border-[#2a3e5c] text-sky-300">車尾排 47-62</button>
+        </div>
+      </div>
+
+      <!-- 歷史搜尋標籤 -->
+      <div class="flex flex-wrap items-center gap-1.5 text-xs">
+        <span class="text-slate-400">歷史搜尋：</span>
+        <div id="historyTags" class="flex flex-wrap gap-1.5"></div>
+      </div>
+    </div>
+  </header>
+
+  <!-- 主體：互動圖面 + 右側/底部排查抽屜 -->
+  <main class="flex-1 max-w-[1600px] w-full mx-auto grid grid-cols-1 xl:grid-cols-12 gap-3 p-3 lg:p-4">
+    <!-- 左側互動圖面區 -->
+    <section class="xl:col-span-8 flex flex-col gap-2.5">
+      <!-- 圖面工具列 -->
+      <div class="flex flex-wrap items-center justify-between gap-2 bg-[#111b2b] border border-[#2a3e5c] rounded-2xl px-3 py-2 text-xs">
+        <div class="flex flex-wrap items-center gap-1.5">
+          <button id="zoomIn" class="px-3 py-1.5 rounded-xl bg-[#172438] hover:bg-[#233654] border border-[#2a3e5c] font-semibold">放大 +</button>
+          <button id="zoomOut" class="px-3 py-1.5 rounded-xl bg-[#172438] hover:bg-[#233654] border border-[#2a3e5c] font-semibold">縮小 -</button>
+          <button id="resetView" class="px-3 py-1.5 rounded-xl bg-[#172438] hover:bg-[#233654] border border-[#2a3e5c] font-semibold">重設視角</button>
+          <label class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-[#172438] border border-[#2a3e5c] cursor-pointer">
+            <input id="overlayToggle" type="checkbox" class="accent-sky-400" />
+            <span>背景圖疊加</span>
+          </label>
+          <label class="px-2.5 py-1.5 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/40 text-sky-200 cursor-pointer font-medium">
+            上傳底圖
+            <input id="bgUpload" type="file" accept="image/*" class="hidden" />
+          </label>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-1.5">
+          <button id="editCoordBtn" class="px-3 py-1.5 rounded-xl bg-[#172438] hover:bg-[#233654] border border-[#2a3e5c] font-semibold">
+            座標微調模式
+          </button>
+          <button id="exportCoordsBtn" class="px-3 py-1.5 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/50 text-emerald-200 font-semibold">
+            匯出 JSON
+          </button>
+        </div>
+      </div>
+
+      <!-- 畫布容器 -->
+      <div id="canvasStage" class="canvas-stage relative w-full h-[56vh] sm:h-[64vh] xl:h-[74vh] rounded-2xl overflow-hidden border border-[#2a3e5c] bg-[#09121c] shadow-2xl">
+        <div id="transformLayer" class="w-full h-full flex items-center justify-center origin-center">
+          <svg id="packSvg" viewBox="0 0 1400 780" class="w-full h-full max-w-none">
+            <defs>
+              <linearGradient id="bgGrad" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="#0b1726" />
+                <stop offset="100%" stop-color="#070d16" />
+              </linearGradient>
+              <pattern id="gridPat" width="40" height="40" patternUnits="userSpaceOnUse">
+                <path d="M 40 0 L 0 0 0 40" fill="none" stroke="rgba(148,163,184,0.06)" stroke-width="1" />
+              </pattern>
+            </defs>
+
+            <!-- 深色底圖與格線 -->
+            <rect width="1400" height="780" fill="url(#bgGrad)" />
+            <rect width="1400" height="780" fill="url(#gridPat)" />
+
+            <!-- 可選上傳背景圖疊加 -->
+            <image id="bgOverlayImage" x="0" y="0" width="1400" height="780" opacity="0.32" style="display:none; pointer-events:none;" preserveAspectRatio="none" />
+
+            <!-- 外框 -->
+            <rect x="28" y="24" width="1344" height="732" rx="6" fill="none" stroke="#94a3b8" stroke-width="3" opacity="0.7" />
+
+            <!-- 方向與大電標示 -->
+            <g font-family="Noto Sans TC, sans-serif" font-weight="800">
+              <text x="58" y="555" fill="#38bdf8" font-size="34">← 車尾</text>
+              <text x="1185" y="555" fill="#38bdf8" font-size="34">車頭 →</text>
+              <text x="960" y="420" fill="#f8fafc" font-size="28" text-anchor="middle">大電(-)</text>
+              <text x="1225" y="468" fill="#fb7185" font-size="28" text-anchor="middle">大電(+)</text>
+            </g>
+
+            <!-- 虛線分區框 -->
+            <g fill="none" stroke="#cbd5e1" stroke-width="2" stroke-dasharray="9 8" opacity="0.6">
+              <!-- 左側橫排 47..62 -->
+              <rect x="52" y="280" width="496" height="162" rx="4" />
+              <!-- 左下 31..46 -->
+              <rect x="218" y="458" width="234" height="278" rx="4" />
+              <!-- 中上 63..76 -->
+              <rect x="642" y="46" width="238" height="352" rx="4" />
+              <!-- 中上 77..92 -->
+              <rect x="892" y="46" width="182" height="352" rx="4" />
+              <!-- 右上 93..108 -->
+              <rect x="1088" y="46" width="212" height="352" rx="4" />
+              <!-- 中下 17..30 -->
+              <rect x="642" y="458" width="238" height="278" rx="4" />
+              <!-- 右下 1..16 -->
+              <rect x="892" y="458" width="182" height="278" rx="4" />
+            </g>
+
+            <!-- 橘色匯流排連線 -->
+            <g fill="none" stroke="#f97316" stroke-width="9" stroke-linejoin="round" stroke-linecap="round">
+              <!-- 左側橫排接左下 -->
+              <polyline points="52,360 36,360 36,435 280,435 280,458" />
+              <polyline points="424,442 424,458" />
+              <!-- 左下接中下 -->
+              <polyline points="335,736 335,754 415,754 415,540 658,540" />
+              <!-- 中下接中上 -->
+              <polyline points="750,736 750,754 845,754 845,474 795,474 795,458" />
+              <polyline points="795,422 795,442 595,442 595,305 658,305" />
+              <!-- 中上 68..76 接 77..92 -->
+              <polyline points="795,86 795,62 845,62 845,382 940,382 940,398" />
+              <!-- 中上 77..92 接 93..108 -->
+              <polyline points="940,422 940,438 1030,438 1030,382 1140,382 1140,398" />
+              <!-- 右上 93..108 接 大電(+) -->
+              <polyline points="1140,86 1140,62 1235,62 1235,382 1225,382" />
+              <line x1="1225" y1="382" x2="1225" y2="438" />
+              <polygon points="1225,448 1213,428 1237,428" fill="#f97316" stroke="none" />
+              <!-- 右下 1..16 接 大電(-) -->
+              <polyline points="940,736 940,754 1030,754 1030,474 960,474 960,458" />
+              <line x1="960" y1="458" x2="960" y2="435" />
+              <polygon points="960,428 949,446 971,446" fill="#f97316" stroke="none" />
+            </g>
+
+            <!-- 節點層（JS 動態生成 1–108） -->
+            <g id="cellsLayer"></g>
+          </svg>
+        </div>
+
+        <!-- 左下操作提示 -->
+        <div class="pointer-events-none absolute bottom-3 left-3 rounded-xl bg-[#090f18]/85 border border-[#2a3e5c] px-3 py-1.5 text-[11px] text-slate-300">
+          滾輪縮放｜拖曳平移｜點擊節號加入/移除亮燈｜<span id="zoomLabel" class="text-amber-300 font-bold">100%</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- 右側排查抽屜：選取詳情、亮燈清單與維修備註 -->
+    <aside class="xl:col-span-4 flex flex-col gap-3">
+      <!-- 當前選取編號詳情 -->
+      <div class="bg-[#111b2b] border border-[#2a3e5c] rounded-2xl p-4">
+        <div class="flex items-center justify-between gap-2 mb-2">
+          <span class="text-xs font-bold px-2.5 py-0.5 rounded-full bg-sky-400/15 text-sky-300 border border-sky-400/40" id="detailZone">未選取</span>
+          <button id="toggleSelectBtn" class="text-xs px-3 py-1 rounded-lg bg-amber-400 text-slate-950 font-bold">加入亮燈</button>
+        </div>
+        <h2 class="text-xl font-extrabold text-white" id="detailTitle">請點選任一電池編號</h2>
+        <p class="text-xs text-slate-400 mt-1" id="detailNeighbors">相鄰編號：-</p>
+
+        <div class="mt-3">
+          <label for="noteInput" class="block text-xs text-slate-300 mb-1">維修備註（自動儲存於本機瀏覽器）</label>
+          <textarea
+            id="noteInput"
+            rows="2"
+            placeholder="例如：壓差偏低、需量測排線、已更換模組..."
+            class="w-full rounded-xl bg-[#090f18] border border-[#2a3e5c] focus:border-sky-400 focus:outline-none p-2.5 text-sm text-white"
+          ></textarea>
+        </div>
+      </div>
+
+      <!-- 已亮燈清單（支援逐一勾選已排查與一鍵複製） -->
+      <div class="bg-[#111b2b] border border-[#2a3e5c] rounded-2xl p-4 flex-1 flex flex-col min-h-[260px]">
+        <div class="flex items-center justify-between gap-2 mb-2.5">
+          <h3 class="text-sm font-bold text-white">目前已亮燈清單</h3>
+          <div class="flex gap-1.5">
+            <button id="copyListBtn" class="text-xs px-2.5 py-1 rounded-lg bg-[#172438] hover:bg-[#233654] border border-[#2a3e5c] text-emerald-300 font-semibold">
+              一鍵複製
+            </button>
+            <button id="clearCheckedBtn" class="text-xs px-2.5 py-1 rounded-lg bg-[#172438] hover:bg-[#233654] border border-[#2a3e5c] text-slate-300">
+              清除勾選
+            </button>
+          </div>
+        </div>
+        <div id="litListContainer" class="flex-1 overflow-y-auto space-y-1.5 pr-1">
+          <p class="text-xs text-slate-500">尚未亮燈任何編號。</p>
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <!-- 訊息提示列（替代 alert） -->
+  <div id="toast" class="fixed bottom-5 right-5 z-50 hidden rounded-xl bg-emerald-400 text-slate-950 font-bold text-xs px-4 py-2.5 shadow-xl"></div>
+
+  <script>
+    // =========================================================================
+    // 1. 完整 1–108 電池模組座標建構（依分布圖分區排列，支援座標微調與匯出）
+    // =========================================================================
+    const STORAGE_KEYS = {
+      coords: 'bms108_coords_v1',
+      notes: 'bms108_notes_v1',
+      checked: 'bms108_checked_v1',
+      history: 'bms108_history_v1'
+    };
+
+    function buildDefaultNodes() {
+      const nodes = {};
+      const addVerticalPair = (leftNums, rightNums, xLeft, xRight, yStart, stepY, w, h, zone) => {
+        leftNums.forEach((n, i) => {
+          nodes[n] = { id: n, x: xLeft, y: yStart + i * stepY, w, h, zone };
+        });
+        rightNums.forEach((n, i) => {
+          nodes[n] = { id: n, x: xRight, y: yStart + i * stepY, w, h, zone };
+        });
+      };
+
+      // 左側橫排：62..55（左半）、54..47（右半）
+      const leftHorizA = [62, 61, 60, 59, 58, 57, 56, 55];
+      leftHorizA.forEach((n, i) => {
+        nodes[n] = { id: n, x: 64 + i * 30, y: 292, w: 27, h: 136, zone: '車尾橫排（55–62）' };
+      });
+      const leftHorizB = [54, 53, 52, 51, 50, 49, 48, 47];
+      leftHorizB.forEach((n, i) => {
+        nodes[n] = { id: n, x: 302 + i * 30, y: 292, w: 27, h: 136, zone: '車尾橫排（47–54）' };
+      });
+
+      // 左下：38..46（左列）、37..31（右列）
+      addVerticalPair(
+        [46, 45, 44, 43, 42, 41, 40, 39, 38],
+        [31, 32, 33, 34, 35, 36, 37],
+        232, 324, 472, 28, 84, 24, '左下區（31–46）'
+      );
+      // 修正 31..37 對齊 44..38
+      [31, 32, 33, 34, 35, 36, 37].forEach((n, i) => {
+        nodes[n].y = 472 + (i + 2) * 28;
+      });
+
+      // 中下橫排 30..26
+      [30, 29, 28, 27, 26].forEach((n, i) => {
+        nodes[n] = { id: n, x: 656 + i * 28, y: 526, w: 25, h: 136, zone: '中下橫排（26–30）' };
+      });
+
+      // 中下直排 17..25
+      [17, 18, 19, 20, 21, 22, 23, 24, 25].forEach((n, i) => {
+        nodes[n] = { id: n, x: 800, y: 472 + i * 28, w: 72, h: 24, zone: '中下直排（17–25）' };
+      });
+
+      // 右下直排 16..9 / 1..8
+      addVerticalPair(
+        [16, 15, 14, 13, 12, 11, 10, 9],
+        [1, 2, 3, 4, 5, 6, 7, 8],
+        904, 986, 472, 28, 76, 24, '右下大電(-)側（1–16）'
+      );
+
+      // 中上橫排 63..67
+      [63, 64, 65, 66, 67].forEach((n, i) => {
+        nodes[n] = { id: n, x: 656 + i * 28, y: 184, w: 25, h: 136, zone: '中上橫排（63–67）' };
+      });
+
+      // 中上直排 68..76
+      [68, 69, 70, 71, 72, 73, 74, 75, 76].forEach((n, i) => {
+        nodes[n] = { id: n, x: 800, y: 60 + i * 28, w: 72, h: 24, zone: '中上直排（68–76）' };
+      });
+
+      // 中上雙列 84..77 / 85..92
+      addVerticalPair(
+        [84, 83, 82, 81, 80, 79, 78, 77],
+        [85, 86, 87, 88, 89, 90, 91, 92],
+        904, 986, 88, 28, 76, 24, '中上雙列（77–92）'
+      );
+
+      // 右上雙列 100..93 / 101..108
+      addVerticalPair(
+        [100, 99, 98, 97, 96, 95, 94, 93],
+        [101, 102, 103, 104, 105, 106, 107, 108],
+        1102, 1202, 88, 28, 86, 24, '車頭大電(+)側（93–108）'
+      );
+
+      return nodes;
+    }
+
+    let nodesMap = buildDefaultNodes();
+    try {
+      const savedCoords = JSON.parse(localStorage.getItem(STORAGE_KEYS.coords) || 'null');
+      if (savedCoords && typeof savedCoords === 'object') {
+        Object.keys(savedCoords).forEach((k) => {
+          if (nodesMap[k]) Object.assign(nodesMap[k], savedCoords[k]);
+        });
+      }
+    } catch (_) {}
+
+    let notesMap = JSON.parse(localStorage.getItem(STORAGE_KEYS.notes) || '{}');
+    let checkedSet = new Set(JSON.parse(localStorage.getItem(STORAGE_KEYS.checked) || '[]'));
+    let historyList = JSON.parse(localStorage.getItem(STORAGE_KEYS.history) || '["1, 34", "1-8, 68-76"]');
+
+    let litSet = new Set([1, 34]);
+    let selectedId = 1;
+    let lightMode = 'glow';
+    let dimOthers = false;
+    let editMode = false;
+    let draggingNodeId = null;
+
+    // 縮放與平移狀態
+    let scale = 1;
+    let panX = 0;
+    let panY = 0;
+    let isPanning = false;
+    let panStartX = 0;
+    let panStartY = 0;
+
+    const cellsLayer = document.getElementById('cellsLayer');
+    const transformLayer = document.getElementById('transformLayer');
+    const canvasStage = document.getElementById('canvasStage');
+    const packSvg = document.getElementById('packSvg');
+
+    function showToast(msg) {
+      const toast = document.getElementById('toast');
+      toast.textContent = msg;
+      toast.classList.remove('hidden');
+      clearTimeout(showToast._t);
+      showToast._t = setTimeout(() => toast.classList.add('hidden'), 2200);
+    }
+
+    // =========================================================================
+    // 2. 號碼字串解析（支援逗號、空白、頓號、分號與範圍 a-b）
+    // =========================================================================
+    function parseNumbers(raw) {
+      const result = new Set();
+      const tokens = String(raw || '')
+        .split(/[,，、;\s]+/)
+        .map((t) => t.trim())
+        .filter(Boolean);
+
+      tokens.forEach((tok) => {
+        const rangeMatch = tok.match(/^(\d+)\s*[-~～–]\s*(\d+)$/);
+        if (rangeMatch) {
+          let a = Number(rangeMatch[1]);
+          let b = Number(rangeMatch[2]);
+          if (a > b) [a, b] = [b, a];
+          for (let n = Math.max(1, a); n <= Math.min(108, b); n++) result.add(n);
+        } else if (/^\d+$/.test(tok)) {
+          const n = Number(tok);
+          if (n >= 1 && n <= 108) result.add(n);
+        }
+      });
+      return result;
+    }
+
+    // =========================================================================
+    // 3. 渲染 SVG 節點與右側清單
+    // =========================================================================
+    function renderCells() {
+      cellsLayer.innerHTML = '';
+      const hasLit = litSet.size > 0;
+
+      for (let id = 1; id <= 108; id++) {
+        const node = nodesMap[id];
+        if (!node) continue;
+
+        const isLit = litSet.has(id);
+        const isChecked = checkedSet.has(id);
+
+        const g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+        g.classList.add('cell-group');
+        if (dimOthers && hasLit && !isLit) g.classList.add('dimmed');
+        if (isLit) g.classList.add(`lit-${lightMode}`);
+        if (isChecked) g.classList.add('checked');
+        g.dataset.id = id;
+
+        const rect = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+        rect.classList.add('cell-rect');
+        rect.setAttribute('x', node.x);
+        rect.setAttribute('y', node.y);
+        rect.setAttribute('width', node.w);
+        rect.setAttribute('height', node.h);
+        rect.setAttribute('rx', 2);
+        rect.setAttribute('fill', '#78e054');
+        rect.setAttribute('stroke', '#1e293b');
+        rect.setAttribute('stroke-width', '1.4');
+
+        const text = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+        text.classList.add('cell-text');
+        text.setAttribute('x', node.x + node.w / 2);
+        text.setAttribute('y', node.y + node.h / 2 + 1);
+        text.setAttribute('text-anchor', 'middle');
+        text.setAttribute('dominant-baseline', 'central');
+        text.setAttribute('fill', '#0f172a');
+        text.setAttribute('font-size', node.w < 30 ? '11.5' : '14');
+        text.setAttribute('font-weight', '700');
+        text.style.pointerEvents = 'none';
+        text.textContent = String(id);
+
+        g.append(rect, text);
+
+        if (isLit && lightMode === 'ring') {
+          const ring = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+          ring.classList.add('locator-ring');
+          ring.setAttribute('cx', node.x + node.w / 2);
+          ring.setAttribute('cy', node.y + node.h / 2);
+          ring.setAttribute('r', 16);
+          g.appendChild(ring);
+        }
+
+        g.addEventListener('pointerdown', (e) => {
+          e.stopPropagation();
+          selectedId = id;
+          if (editMode) {
+            draggingNodeId = id;
+            updateDetailPanel();
+            return;
+          }
+          if (litSet.has(id)) litSet.delete(id);
+          else litSet.add(id);
+          syncAll();
+        });
+
+        cellsLayer.appendChild(g);
+      }
+    }
+
+    function updateDetailPanel() {
+      const node = nodesMap[selectedId];
+      if (!node) return;
+      document.getElementById('detailZone').textContent = node.zone;
+      document.getElementById('detailTitle').textContent = `模組 #${selectedId}`;
+      const prev = selectedId > 1 ? `#${selectedId - 1}` : '無';
+      const next = selectedId < 108 ? `#${selectedId + 1}` : '無';
+      document.getElementById('detailNeighbors').textContent = `相鄰編號：${prev} / ${next}｜座標 (${Math.round(node.x)}, ${Math.round(node.y)})`;
+      document.getElementById('noteInput').value = notesMap[selectedId] || '';
+
+      const btn = document.getElementById('toggleSelectBtn');
+      if (litSet.has(selectedId)) {
+        btn.textContent = '取消亮燈';
+        btn.className = 'text-xs px-3 py-1 rounded-lg bg-slate-700 text-white font-bold';
+      } else {
+        btn.textContent = '加入亮燈';
+        btn.className = 'text-xs px-3 py-1 rounded-lg bg-amber-400 text-slate-950 font-bold';
+      }
+    }
+
+    function renderLitList() {
+      const container = document.getElementById('litListContainer');
+      const sorted = Array.from(litSet).sort((a, b) => a - b);
+      document.getElementById('statusBadge').textContent = `已亮燈：${sorted.length} 顆`;
+
+      if (sorted.length === 0) {
+        container.innerHTML = '<p class="text-xs text-slate-500">尚未亮燈任何編號。</p>';
+        return;
+      }
+
+      container.innerHTML = '';
+      sorted.forEach((id) => {
+        const checked = checkedSet.has(id);
+        const note = notesMap[id] || '';
+        const row = document.createElement('div');
+        row.className = `flex items-center justify-between gap-2 rounded-xl px-3 py-2 border text-xs ${
+          checked ? 'bg-emerald-500/10 border-emerald-500/40 text-emerald-200' : 'bg-[#172438] border-[#2a3e5c] text-white'
+        }`;
+
+        const left = document.createElement('label');
+        left.className = 'flex items-center gap-2 cursor-pointer flex-1 min-w-0';
+        const cb = document.createElement('input');
+        cb.type = 'checkbox';
+        cb.checked = checked;
+        cb.className = 'accent-emerald-400';
+        cb.onchange = () => {
+          if (cb.checked) checkedSet.add(id);
+          else checkedSet.delete(id);
+          localStorage.setItem(STORAGE_KEYS.checked, JSON.stringify(Array.from(checkedSet)));
+          renderCells();
+          renderLitList();
+        };
+        const title = document.createElement('span');
+        title.className = `font-bold shrink-0 ${checked ? 'line-through opacity-75' : ''}`;
+        title.textContent = `#${id}`;
+        const noteSpan = document.createElement('span');
+        noteSpan.className = 'truncate text-slate-400';
+        noteSpan.textContent = note ? `— ${note}` : `（${nodesMap[id]?.zone || ''}）`;
+        left.append(cb, title, noteSpan);
+
+        const locateBtn = document.createElement('button');
+        locateBtn.className = 'px-2 py-0.5 rounded bg-sky-500/20 text-sky-200 hover:bg-sky-500/35 shrink-0';
+        locateBtn.textContent = '定位';
+        locateBtn.onclick = () => {
+          selectedId = id;
+          updateDetailPanel();
+        };
+
+        row.append(left, locateBtn);
+        container.appendChild(row);
+      });
+    }
+
+    function renderHistory() {
+      const box = document.getElementById('historyTags');
+      box.innerHTML = '';
+      historyList.slice(0, 8).forEach((item) => {
+        const b = document.createElement('button');
+        b.className = 'px-2 py-0.5 rounded-lg bg-[#172438] hover:bg-[#243958] border border-[#2a3e5c] text-slate-200';
+        b.textContent = item;
+        b.onclick = () => {
+          document.getElementById('queryInput').value = item;
+          applyQuery(false);
+        };
+        box.appendChild(b);
+      });
+    }
+
+    function syncAll() {
+      renderCells();
+      updateDetailPanel();
+      renderLitList();
+    }
+
+    function applyQuery(saveHistory = true) {
+      const raw = document.getElementById('queryInput').value.trim();
+      const parsed = parseNumbers(raw);
+      litSet = parsed;
+      if (parsed.size > 0) selectedId = Array.from(parsed)[0];
+
+      if (saveHistory && raw) {
+        historyList = [raw, ...historyList.filter((x) => x !== raw)].slice(0, 8);
+        localStorage.setItem(STORAGE_KEYS.history, JSON.stringify(historyList));
+        renderHistory();
+      }
+      syncAll();
+      showToast(`已亮燈 ${parsed.size} 顆電池模組`);
+    }
+
+    // =========================================================================
+    // 4. 事件綁定：搜尋、預設、模式、縮放平移、背景圖疊加、座標微調
+    // =========================================================================
+    document.getElementById('btnApply').onclick = () => applyQuery(true);
+    document.getElementById('queryInput').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') applyQuery(true);
+    });
+
+    document.getElementById('btnExtreme').onclick = () => {
+      document.getElementById('queryInput').value = '1, 34';
+      litSet = new Set([1, 34]);
+      selectedId = 1;
+      syncAll();
+      showToast('已亮燈：最低壓 1 / 最高壓 34');
+    };
+
+    document.getElementById('btnClear').onclick = () => {
+      litSet.clear();
+      document.getElementById('queryInput').value = '';
+      syncAll();
+      showToast('已清除所有亮燈');
+    };
+
+    document.getElementById('dimOthersToggle').onchange = (e) => {
+      dimOthers = e.target.checked;
+      renderCells();
+    };
+
+    document.querySelectorAll('.mode-btn').forEach((btn) => {
+      btn.onclick = () => {
+        lightMode = btn.dataset.mode;
+        document.querySelectorAll('.mode-btn').forEach((b) => {
+          b.className = 'mode-btn px-2.5 py-1 rounded-lg text-slate-300 hover:text-white';
+        });
+        btn.className = 'mode-btn px-2.5 py-1 rounded-lg bg-amber-400 text-slate-950 font-bold';
+        renderCells();
+      };
+    });
+
+    document.querySelectorAll('.preset-btn').forEach((btn) => {
+      btn.onclick = () => {
+        document.getElementById('queryInput').value = btn.dataset.preset;
+        applyQuery(true);
+      };
+    });
+
+    document.getElementById('toggleSelectBtn').onclick = () => {
+      if (litSet.has(selectedId)) litSet.delete(selectedId);
+      else litSet.add(selectedId);
+      syncAll();
+    };
+
+    document.getElementById('noteInput').oninput = (e) => {
+      notesMap[selectedId] = e.target.value;
+      localStorage.setItem(STORAGE_KEYS.notes, JSON.stringify(notesMap));
+      renderLitList();
+    };
+
+    document.getElementById('copyListBtn').onclick = () => {
+      const sorted = Array.from(litSet).sort((a, b) => a - b);
+      if (!sorted.length) return showToast('目前沒有可複製的亮燈編號');
+      const text = sorted.map((id) => `#${id}${notesMap[id] ? ` (${notesMap[id]})` : ''}`).join(', ');
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand('copy'); } catch (_) {}
+      document.body.removeChild(ta);
+      showToast('已複製亮燈清單');
+    };
+
+    document.getElementById('clearCheckedBtn').onclick = () => {
+      checkedSet.clear();
+      localStorage.setItem(STORAGE_KEYS.checked, JSON.stringify([]));
+      renderCells();
+      renderLitList();
+    };
+
+    // 縮放與平移
+    function applyTransform() {
+      transformLayer.style.transform = `translate(${panX}px, ${panY}px) scale(${scale})`;
+      document.getElementById('zoomLabel').textContent = `${Math.round(scale * 100)}%`;
+    }
+
+    document.getElementById('zoomIn').onclick = () => { scale = Math.min(2.8, scale + 0.2); applyTransform(); };
+    document.getElementById('zoomOut').onclick = () => { scale = Math.max(0.6, scale - 0.2); applyTransform(); };
+    document.getElementById('resetView').onclick = () => { scale = 1; panX = 0; panY = 0; applyTransform(); };
+
+    canvasStage.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      scale = Math.max(0.6, Math.min(2.8, scale - e.deltaY * 0.001));
+      applyTransform();
+    }, { passive: false });
+
+    canvasStage.addEventListener('pointerdown', (e) => {
+      if (draggingNodeId) return;
+      isPanning = true;
+      panStartX = e.clientX - panX;
+      panStartY = e.clientY - panY;
+    });
+
+    window.addEventListener('pointermove', (e) => {
+      if (draggingNodeId) {
+        const pt = packSvg.createSVGPoint();
+        pt.x = e.clientX;
+        pt.y = e.clientY;
+        const ctm = packSvg.getScreenCTM();
+        if (ctm) {
+          const svgPt = pt.matrixTransform(ctm.inverse());
+          const node = nodesMap[draggingNodeId];
+          node.x = Math.round(svgPt.x - node.w / 2);
+          node.y = Math.round(svgPt.y - node.h / 2);
+          localStorage.setItem(STORAGE_KEYS.coords, JSON.stringify(nodesMap));
+          renderCells();
+          updateDetailPanel();
+        }
+        return;
+      }
+      if (!isPanning) return;
+      panX = e.clientX - panStartX;
+      panY = e.clientY - panStartY;
+      applyTransform();
+    });
+
+    window.addEventListener('pointerup', () => {
+      isPanning = false;
+      draggingNodeId = null;
+    });
+
+    // 背景圖疊加與上傳
+    document.getElementById('overlayToggle').onchange = (e) => {
+      document.getElementById('bgOverlayImage').style.display = e.target.checked ? 'block' : 'none';
+    };
+
+    document.getElementById('bgUpload').onchange = (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        const img = document.getElementById('bgOverlayImage');
+        img.setAttribute('href', reader.result);
+        img.style.display = 'block';
+        document.getElementById('overlayToggle').checked = true;
+        showToast('已載入背景對齊圖');
+      };
+      reader.readAsDataURL(file);
+    };
+
+    // 座標微調與匯出 JSON
+    document.getElementById('editCoordBtn').onclick = (e) => {
+      editMode = !editMode;
+      e.target.classList.toggle('bg-amber-400', editMode);
+      e.target.classList.toggle('text-slate-950', editMode);
+      showToast(editMode ? '已開啟座標微調：拖曳任一編號可移動位置' : '已關閉座標微調');
+    };
+
+    document.getElementById('exportCoordsBtn').onclick = () => {
+      const blob = new Blob([JSON.stringify(nodesMap, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'battery-pack-1-108-coords.json';
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast('已匯出座標 JSON');
+    };
+
+    // 初始化
+    renderHistory();
+    syncAll();
+    applyTransform();
+  </script>
+</body>
+</html>
